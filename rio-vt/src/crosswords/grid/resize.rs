@@ -744,7 +744,7 @@ impl Grid<Square> {
 
         // Reflow can overflow the scrollback cap; the oldest lines
         // fall off the ring and must advance the absolute row base.
-        let cap = self.max_scroll_limit + self.lines;
+        let cap = self.max_scroll_limit.saturating_add(self.lines);
         if stream.len() > cap {
             self.total_lines_scrolled += (stream.len() - cap) as u64;
         }
