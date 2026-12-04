@@ -14,7 +14,7 @@ use crate::ansi::CursorShape;
 use crate::config::colors::{ColorRgb, NamedColor};
 use crate::crosswords::square::Hyperlink;
 use crate::event::{
-    BlockedKind, ProgramState, ProgramStatus, ProgressReport, ProgressState,
+    BlockedKind, ProgramResume, ProgramState, ProgramStatus, ProgressReport, ProgressState,
 };
 use crate::simd_utf8;
 
@@ -748,6 +748,110 @@ fn is_valid_program_status_id(id: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"_.+-".contains(&b))
         })
+}
+
+// OSC 7577 limits (Program Resume). A record over any of them is
+// discarded whole.
+const PROGRAM_RESUME_MAX_SEQUENCE: usize = 4096;
+const PROGRAM_RESUME_MAX_KEY: usize = 16;
+const PROGRAM_RESUME_MAX_ARGV: usize = 8;
+const PROGRAM_RESUME_MAX_ELEMENT: (usize, usize) = (4096, 3072);
+const PROGRAM_RESUME_MAX_PATH: (usize, usize) = (1024, 768);
+const PROGRAM_RESUME_MAX_MAC: usize = 64;
+
+/// OSC 7577: `pid`, `time`, base64 `argv` (comma-separated) and `cwd`,
+/// and the program's own `mac` tag; `clear=1` removes the record. A
+/// record with neither `clear=1` nor a decodable `argv` is ignored.
+pub(super) fn parse_program_resume(
+    params: &[&[u8]],
+    terminator_len: usize,
+) -> Option<ProgramResume> {
+    let body: Cow<str> = match params {
+        [_, body] => simd_utf8::from_utf8_fast(body).ok()?.into(),
+        _ => params
+            .get(1..)?
+            .iter()
+            .map(|param| simd_utf8::from_utf8_fast(param).ok())
+            .collect::<Option<Vec<_>>>()?
+            .join(";")
+            .into(),
+    };
+    if body.len() + 7 + terminator_len > PROGRAM_RESUME_MAX_SEQUENCE {
+        return None;
+    }
+
+    let mut pid = None;
+    let mut time = None;
+    let mut argv = None;
+    let mut cwd = None;
+    let mut mac = None;
+    let mut clear = false;
+
+    for pair in body.split(':') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        if key.len() > PROGRAM_RESUME_MAX_KEY {
+            return None;
+        }
+        let well_formed =
+            !value.is_empty() && value.bytes().all(is_program_status_value_byte);
+        match key {
+            "pid" => pid = value.parse::<u32>().ok().filter(|p| *p != 0),
+            "time" => time = value.parse::<u64>().ok(),
+            "argv" if well_formed => {
+                argv = Some(decode_program_resume_list(
+                    value,
+                    PROGRAM_RESUME_MAX_ELEMENT,
+                    PROGRAM_RESUME_MAX_ARGV,
+                )?)
+            }
+            "cwd" if well_formed => {
+                cwd = Some(decode_program_status_text(value, PROGRAM_RESUME_MAX_PATH)?)
+            }
+            "mac" if well_formed => {
+                if value.len() > PROGRAM_RESUME_MAX_MAC {
+                    return None;
+                }
+                mac = Some(value.to_string());
+            }
+            "clear" => clear = value == "1",
+            _ => {}
+        }
+    }
+
+    if !clear && argv.is_none() {
+        return None;
+    }
+    Some(ProgramResume {
+        pid,
+        time,
+        argv: argv.unwrap_or_default(),
+        cwd,
+        mac,
+        clear,
+    })
+}
+
+/// Decode the comma-separated base64 elements of an `argv`.
+fn decode_program_resume_list(
+    value: &str,
+    (encoded, decoded): (usize, usize),
+    max_elements: usize,
+) -> Option<Vec<String>> {
+    let mut items = Vec::new();
+    for item in value.split(',') {
+        let text = decode_program_status_text(item, (encoded, decoded))?;
+        if text.is_empty() || text.chars().any(char::is_control) {
+            return None;
+        }
+        items.push(text);
+    }
+    if items.len() > max_elements {
+        return None;
+    }
+    Some(items)
 }
 
 /// OSC 9;9: ConEmu/Windows-Terminal working directory report, the
