@@ -297,6 +297,10 @@ pub enum RioEvent {
     /// OSC 7501 program status, or a lifecycle event that affects it.
     ProgramStatus(ProgramStatusEvent),
 
+    /// OSC 7577 program resume: the command to reopen this program's
+    /// session, or `clear` to drop the terminal's record.
+    ProgramResume(ProgramResume),
+
     /// Terminal bell ring, from the PTY identified by `route_id`.
     Bell(usize),
 
@@ -387,6 +391,7 @@ impl Debug for RioEvent {
                 write!(f, "ProgressReport({:?})", report)
             }
             RioEvent::ProgramStatus(event) => write!(f, "ProgramStatus({event:?})"),
+            RioEvent::ProgramResume(record) => write!(f, "ProgramResume({record:?})"),
             RioEvent::MouseCursorDirty => write!(f, "MouseCursorDirty"),
             RioEvent::ResetTitle => write!(f, "ResetTitle"),
             RioEvent::PrepareUpdateConfig => write!(f, "PrepareUpdateConfig"),
@@ -705,4 +710,20 @@ pub enum ProgramStatusEvent {
     PromptStart,
     /// Full reset (RIS): every record is removed.
     Reset,
+}
+
+/// One OSC 7577 program resume record: the command a terminal can run in
+/// a fresh pane to reopen this program's session. Each record replaces
+/// the pane's previous one; `clear` removes it. `pid` and `time` are
+/// plain integers, `argv` and `cwd` arrive base64-encoded and are
+/// decoded here, and `mac` is the program's own integrity tag, kept
+/// verbatim for the resume round trip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramResume {
+    pub pid: Option<u32>,
+    pub time: Option<u64>,
+    pub argv: Vec<String>,
+    pub cwd: Option<String>,
+    pub mac: Option<String>,
+    pub clear: bool,
 }

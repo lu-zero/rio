@@ -4173,6 +4173,11 @@ impl<U: EventListener> Handler for Crosswords<U> {
         self.reply(text);
     }
 
+    fn set_program_resume(&mut self, record: crate::event::ProgramResume) {
+        self.event_proxy
+            .send_event(RioEvent::ProgramResume(record), self.window_id);
+    }
+
     fn prompt_start(&mut self) {
         self.at_prompt = true;
         self.prompt_redraw = None;
@@ -7219,6 +7224,50 @@ mod tests {
             seen[5],
             RioEvent::ProgramStatus(ProgramStatusEvent::Reset)
         ));
+    }
+
+    #[test]
+    fn osc_7577_program_resume_records() {
+        use crate::event::ProgramResume;
+
+        let (mut cw, events) = make_crosswords_with_events(4);
+        let mut parser = crate::performer::handler::Processor::default();
+
+        let argv = "dmliZQ==,LS1yZXN1bWU=,OTc5MGEwOGItMGU0Yi0xOTk3LTY1NzgtOTRlMjU0NzY3ZDYw";
+        parser.advance(
+            &mut cw,
+            format!(
+                "\x1b]7577;pid=70860:time=1796393267:argv={argv}:cwd=eHl6:mac={}\x07",
+                "a".repeat(64)
+            )
+            .as_bytes(),
+        );
+        // `clear=1` drops the record; a body with neither argv nor
+        // `clear=1` is ignored.
+        parser.advance(&mut cw, b"\x1b]7577;clear=1\x07");
+        parser.advance(&mut cw, b"\x1b]7577;pid=70860:mac=ff\x07");
+
+        let seen: Vec<ProgramResume> = events
+            .borrow_mut()
+            .drain(..)
+            .filter_map(|e| match e {
+                RioEvent::ProgramResume(r) => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert_eq!(seen[0].pid, Some(70860));
+        assert_eq!(seen[0].time, Some(1796393267));
+        assert_eq!(
+            seen[0].argv,
+            vec![
+                "vibe".to_string(),
+                "--resume".to_string(),
+                "9790a08b-0e4b-1997-6578-94e254767d60".to_string()
+            ]
+        );
+        assert_eq!(seen[0].cwd.as_deref(), Some("xyz"));
+        assert!(seen[1].clear);
     }
 
     #[test]

@@ -389,6 +389,9 @@ pub trait Handler {
     /// Answer an OSC 7501 feature-detection query (`OSC 7501 ; ? ST`).
     fn report_program_status_support(&mut self, _terminator: &str) {}
 
+    /// OSC 7577 program resume record, or `clear` to drop the record.
+    fn set_program_resume(&mut self, _: crate::event::ProgramResume) {}
+
     /// OSC 133 `A`: a shell prompt began.
     fn prompt_start(&mut self) {}
 
@@ -1117,6 +1120,12 @@ impl<U: Handler> Perform for Performer<'_, U> {
                 Some(osc::ProgramStatusRequest::Report(status)) => {
                     self.handler.set_program_status(status)
                 }
+                None => unhandled(params),
+            },
+
+            // OSC 7577 - program resume.
+            b"7577" => match osc::parse_program_resume(params, terminator.len()) {
+                Some(record) => self.handler.set_program_resume(record),
                 None => unhandled(params),
             },
 
