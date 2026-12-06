@@ -369,7 +369,21 @@ fn host_is_local(host: &str) -> bool {
     let local = local_hostnames();
     // With no hostname to compare against, take the shell at its word
     // rather than dropping the directory outright.
-    local.is_empty() || local.iter().any(|name| host.eq_ignore_ascii_case(name))
+    local.is_empty() || local.iter().any(|name| host_matches(host, name))
+}
+
+/// A shell may report the short name (`mneme`) or the FQDN (`mneme.local`)
+/// whatever `gethostname` returns, so the short forms match when at least
+/// one side is short; two different FQDNs sharing a short name do not.
+fn host_matches(host: &str, local: &str) -> bool {
+    let local = local.strip_suffix('.').unwrap_or(local);
+    if host.eq_ignore_ascii_case(local) {
+        return true;
+    }
+    let host_short = host.split('.').next().unwrap_or(host);
+    let local_short = local.split('.').next().unwrap_or(local);
+    (host_short.eq_ignore_ascii_case(local_short))
+        && (!host.contains('.') || !local.contains('.'))
 }
 
 /// This machine's hostnames, read per check: a syscall or three, where a
@@ -1168,6 +1182,19 @@ mod tests {
             Some("/tmp".into())
         );
         assert_eq!(cwd(&format!("file://{local}./tmp")), Some("/tmp".into()));
+    }
+
+    #[test]
+    fn host_matches_short_and_fqdn_either_way() {
+        // A shell reports $HOSTNAME (short on macOS bash) while
+        // gethostname may return the FQDN; either form must match.
+        assert!(host_matches("mneme", "mneme.local"));
+        assert!(host_matches("mneme.local", "mneme"));
+        assert!(host_matches("MNEME", "mneme.local."));
+        assert!(host_matches("mneme.local", "mneme.local"));
+        assert!(!host_matches("other", "mneme.local"));
+        // Two different FQDNs sharing a short name do not match.
+        assert!(!host_matches("a.example", "a.other"));
     }
 
     #[cfg(any(unix, windows))]
