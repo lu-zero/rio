@@ -1009,6 +1009,34 @@ pub(super) fn parse_clipboard<'a>(params: &[&'a [u8]]) -> Option<ClipboardOp<'a>
     })
 }
 
+/// OSC 5522: a kitty clipboard read request,
+/// `type=read[:loc=primary][:pw=...][:name=...];<base64 mime list>`.
+pub(super) fn parse_clipboard_read(params: &[&[u8]]) -> Option<crate::event::ClipboardRead> {
+    let meta = params.get(1)?;
+    let mime = params.get(2)?;
+    let mut read = crate::event::ClipboardRead {
+        mime: String::from_utf8_lossy(mime).into_owned(),
+        password: None,
+        name: None,
+        primary: false,
+    };
+    let mut kind = None;
+    for field in meta.split(|b| *b == b':') {
+        let Some(at) = field.iter().position(|b| *b == b'=') else {
+            continue;
+        };
+        let (key, value) = (&field[..at], &field[at + 1..]);
+        match key {
+            b"type" => kind = Some(value),
+            b"pw" => read.password = Some(String::from_utf8_lossy(value).into_owned()),
+            b"name" => read.name = Some(String::from_utf8_lossy(value).into_owned()),
+            b"loc" => read.primary = value == b"primary",
+            _ => {}
+        }
+    }
+    kind.filter(|kind| *kind == b"read").map(|_| read)
+}
+
 /// OSC 104: reset palette colors. Empty/omitted parameter list means "all".
 pub(super) fn parse_palette_reset(params: &[&[u8]]) -> PaletteReset {
     if params.len() == 1 || params[1].is_empty() {
