@@ -3122,6 +3122,31 @@ impl<U: EventListener> Crosswords<U> {
         )
     }
 
+    /// The kitty keyboard modes pushed so far, shallowest first, so a host
+    /// carrying the terminal to the next instance can replay the stack.
+    pub fn keyboard_mode_stack(&self) -> &[u8] {
+        // The base entry is the default mode, not something pushed.
+        match self.keyboard_mode_idx {
+            0 => &[],
+            depth => &self.keyboard_mode_stack[1..=depth],
+        }
+    }
+
+    /// The screen behind the one shown, for a host carrying it over.
+    pub fn inactive_grid(&self) -> &Grid<Square> {
+        &self.inactive_grid
+    }
+
+    /// The scroll region, as the program set it.
+    pub fn scroll_region(&self) -> Range<Line> {
+        self.scroll_region.clone()
+    }
+
+    /// The charset input maps through.
+    pub fn active_charset(&self) -> CharsetIndex {
+        self.active_charset
+    }
+
     /// Tell the terminal whether it has keyboard focus. Returns the
     /// report the program is owed, CSI I (gained) or CSI O (lost), when
     /// this is a change and the program asked for focus events (DECSET
@@ -7090,6 +7115,19 @@ mod tests {
                 self.0.lock().unwrap().push(text);
             }
         }
+    }
+
+    #[test]
+    fn a_host_can_read_the_state_it_carries_over() {
+        let mut cw = make_crosswords();
+        let mut parser = crate::performer::handler::Processor::default();
+        // Alternate screen: the primary grid becomes the inactive one.
+        parser.advance(&mut cw, b"\x1b[?1049h");
+        assert_eq!(cw.inactive_grid().columns(), cw.grid.columns());
+        parser.advance(&mut cw, b"\x1b[2;4r\x1b(0\x1b[>1u\x1b[>4u");
+        assert_eq!(cw.scroll_region(), Line(1)..Line(4));
+        assert_eq!(cw.active_charset(), crate::crosswords::pos::CharsetIndex::G0);
+        assert_eq!(cw.keyboard_mode_stack(), [1, 4]);
     }
 
     #[test]
