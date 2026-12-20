@@ -4480,6 +4480,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
         );
     }
 
+    fn apc(&mut self, data: &[u8]) {
+        self.event_proxy.apc(data);
+    }
+
     fn set_semantic_mark(&mut self, mark: crate::crosswords::semantic::SemanticMark) {
         use crate::crosswords::grid::row::SemanticPrompt;
         use crate::crosswords::semantic::SemanticMark;

@@ -555,6 +555,10 @@ pub trait EventListener {
     fn send_redraw(&self, _id: WindowId) {}
 
     fn send_global_event(&self, _event: RioEvent) {}
+
+    /// An APC body no built-in protocol claimed, without the `ESC _` and
+    /// `ESC \` markers.
+    fn apc(&self, _data: &[u8]) {}
 }
 
 #[derive(Clone)]
