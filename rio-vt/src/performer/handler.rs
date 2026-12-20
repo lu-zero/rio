@@ -439,6 +439,11 @@ pub trait Handler {
     /// Send a Glyph Protocol response (query reply, register ack, etc.).
     fn glyph_protocol_response(&mut self, _response: String) {}
 
+    /// An APC body no built-in protocol claimed, without the `ESC _` and
+    /// `ESC \` markers. The embedder may parse it and answer through its
+    /// own writer.
+    fn apc(&mut self, _data: &[u8]) {}
+
     /// Register a custom glyph at a client-chosen PUA codepoint. The
     /// parser has already verified `cp` is in PUA, the container
     /// size is within bounds, and `width` is `1` or `2`. The `payload`
@@ -760,11 +765,8 @@ impl<'a, H: Handler + 'a> Performer<'a, H> {
                 warn!("[process_apc_buffer] Failed to parse kitty graphics protocol");
             }
         } else {
-            // Unknown APC sequence
-            warn!(
-                "[process_apc_buffer] Unknown APC sequence: {}",
-                String::from_utf8_lossy(&buffer[..buffer.len().min(20)])
-            );
+            // No built-in protocol claims it: the embedder may.
+            self.handler.apc(data);
         }
     }
 
@@ -2353,6 +2355,31 @@ mod tests {
         assert_eq!(handler.notifications, ["4", "9", "done; 3 warnings"]);
         assert_eq!(handler.progress.len(), 1);
         assert_eq!(handler.cwd.len(), 1);
+    }
+
+    /// Records APC bodies no built-in protocol claims.
+    #[derive(Default)]
+    struct ApcHandler {
+        bodies: Vec<Vec<u8>>,
+    }
+
+    impl Handler for ApcHandler {
+        fn apc(&mut self, data: &[u8]) {
+            self.bodies.push(data.to_vec());
+        }
+    }
+
+    /// An APC the built-in dispatches do not claim reaches the embedder
+    /// whole, markers stripped.
+    #[test]
+    fn unclaimed_apc_reaches_the_embedder() {
+        let mut handler = ApcHandler::default();
+        let mut processor = Processor::default();
+        processor.advance(&mut handler, b"\x1b_tsp;q;{\"q\":\"hello\"}\x1b\\");
+        assert_eq!(handler.bodies, [b"tsp;q;{\"q\":\"hello\"}".to_vec()]);
+        // Kitty graphics stays with the built-in dispatch.
+        processor.advance(&mut handler, b"\x1b_Gi=1;AAAA\x1b\\");
+        assert_eq!(handler.bodies.len(), 1);
     }
 
     /// An APC that never ends (or is simply enormous) stops being
