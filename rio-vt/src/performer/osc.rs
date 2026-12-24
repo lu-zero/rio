@@ -14,7 +14,8 @@ use crate::ansi::CursorShape;
 use crate::config::colors::{ColorRgb, NamedColor};
 use crate::crosswords::square::Hyperlink;
 use crate::event::{
-    BlockedKind, ProgramResume, ProgramState, ProgramStatus, ProgressReport, ProgressState,
+    BlockedKind, ProgramResume, ProgramState, ProgramStatus, ProgressReport,
+    ProgressState,
 };
 use crate::simd_utf8;
 
@@ -1011,7 +1012,9 @@ pub(super) fn parse_clipboard<'a>(params: &[&'a [u8]]) -> Option<ClipboardOp<'a>
 
 /// OSC 5522: a kitty clipboard read request,
 /// `type=read[:loc=primary][:pw=...][:name=...];<base64 mime list>`.
-pub(super) fn parse_clipboard_read(params: &[&[u8]]) -> Option<crate::event::ClipboardRead> {
+pub(super) fn parse_clipboard_read(
+    params: &[&[u8]],
+) -> Option<crate::event::ClipboardRead> {
     let meta = params.get(1)?;
     let mime = params.get(2)?;
     let mut read = crate::event::ClipboardRead {
