@@ -694,8 +694,12 @@ where
     modify_other_keys: u8,
     keyboard_mode_stack: [u8; KEYBOARD_MODE_STACK_MAX_DEPTH],
     keyboard_mode_idx: usize,
+    /// Live entries in the stack; the index is a ring position, not a
+    /// depth, once pushes wrap past the capacity.
+    keyboard_mode_depth: usize,
     inactive_keyboard_mode_stack: [u8; KEYBOARD_MODE_STACK_MAX_DEPTH],
     inactive_keyboard_mode_idx: usize,
+    inactive_keyboard_mode_depth: usize,
 }
 
 /// The focus event a program asked for with DECSET 1004: CSI I when
@@ -777,8 +781,10 @@ impl<U: EventListener> Crosswords<U> {
             modify_other_keys: 0,
             keyboard_mode_stack: Default::default(),
             keyboard_mode_idx: 0,
+            keyboard_mode_depth: 0,
             inactive_keyboard_mode_stack: Default::default(),
             inactive_keyboard_mode_idx: 0,
+            inactive_keyboard_mode_depth: 0,
         }
     }
 
@@ -3127,12 +3133,17 @@ impl<U: EventListener> Crosswords<U> {
 
     /// The kitty keyboard modes pushed so far, shallowest first, so a host
     /// carrying the terminal to the next instance can replay the stack.
-    pub fn keyboard_mode_stack(&self) -> &[u8] {
-        // The base entry is the default mode, not something pushed.
-        match self.keyboard_mode_idx {
-            0 => &[],
-            depth => &self.keyboard_mode_stack[1..=depth],
-        }
+    pub fn keyboard_mode_stack(&self) -> Vec<u8> {
+        // Walk the ring from its oldest live entry; the index alone stops
+        // being a depth once pushes wrap past the capacity.
+        let depth = self.keyboard_mode_depth.min(KEYBOARD_MODE_STACK_MAX_DEPTH);
+        let start = (self.keyboard_mode_idx + KEYBOARD_MODE_STACK_MAX_DEPTH + 1 - depth)
+            % KEYBOARD_MODE_STACK_MAX_DEPTH;
+        (0..depth)
+            .map(|i| {
+                self.keyboard_mode_stack[(start + i) % KEYBOARD_MODE_STACK_MAX_DEPTH]
+            })
+            .collect()
     }
 
     /// The screen behind the one shown, for a host carrying it over.
@@ -3320,6 +3331,10 @@ impl<U: EventListener> Crosswords<U> {
         mem::swap(
             &mut self.keyboard_mode_idx,
             &mut self.inactive_keyboard_mode_idx,
+        );
+        mem::swap(
+            &mut self.keyboard_mode_depth,
+            &mut self.inactive_keyboard_mode_depth,
         );
 
         // Each screen has its own kitty keyboard stack; `mode` mirrors
@@ -4293,7 +4308,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
         self.keyboard_mode_stack = [0; KEYBOARD_MODE_STACK_MAX_DEPTH];
         self.inactive_keyboard_mode_stack = [0; KEYBOARD_MODE_STACK_MAX_DEPTH];
         self.keyboard_mode_idx = 0;
+        self.keyboard_mode_depth = 0;
         self.inactive_keyboard_mode_idx = 0;
+        self.inactive_keyboard_mode_depth = 0;
         if !self.title.is_empty() {
             self.title = String::from("");
             self.event_proxy.send_event(
@@ -5146,6 +5163,8 @@ impl<U: EventListener> Handler for Crosswords<U> {
             self.keyboard_mode_idx %= KEYBOARD_MODE_STACK_MAX_DEPTH;
         }
         self.keyboard_mode_stack[self.keyboard_mode_idx] = mode.bits();
+        self.keyboard_mode_depth =
+            (self.keyboard_mode_depth + 1).min(KEYBOARD_MODE_STACK_MAX_DEPTH);
 
         // Sync self.mode with keyboard_mode_stack
         self.mode &= !Mode::KITTY_KEYBOARD_PROTOCOL;
@@ -5158,6 +5177,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
         if usize::from(to_pop) >= KEYBOARD_MODE_STACK_MAX_DEPTH {
             self.keyboard_mode_stack.fill(KeyboardModes::NO_MODE.bits());
             self.keyboard_mode_idx = 0;
+            self.keyboard_mode_depth = 0;
             self.mode &= !Mode::KITTY_KEYBOARD_PROTOCOL;
             return;
         }
@@ -5168,6 +5188,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
             if self.keyboard_mode_idx >= KEYBOARD_MODE_STACK_MAX_DEPTH {
                 self.keyboard_mode_idx %= KEYBOARD_MODE_STACK_MAX_DEPTH;
             }
+            self.keyboard_mode_depth = self.keyboard_mode_depth.saturating_sub(1);
         }
 
         // Sync self.mode with keyboard_mode_stack
@@ -12075,6 +12096,108 @@ mod tests {
         for i in 0..KEYBOARD_MODE_STACK_MAX_DEPTH {
             assert_eq!(term.keyboard_mode_stack[i], KeyboardModes::NO_MODE.bits());
         }
+    }
+
+    #[test]
+    fn test_keyboard_mode_stack_accessor_after_wrap() {
+        let size = CrosswordsSize::new(10, 10);
+        let window_id = WindowId::from(0);
+        let mut term = Crosswords::new(
+            size,
+            CursorShape::Block,
+            VoidListener {},
+            window_id,
+            0,
+            10_000,
+        );
+
+        for n in 1..=8u8 {
+            Handler::push_keyboard_mode(&mut term, KeyboardModes::from_bits_truncate(n));
+        }
+        assert_eq!(term.keyboard_mode(), KeyboardModes::from_bits_truncate(8));
+        assert_eq!(
+            term.keyboard_mode_stack(),
+            vec![1, 2, 3, 4, 5, 6, 7, 8],
+            "the accessor reports the live entries once the ring wraps"
+        );
+    }
+
+    #[test]
+    fn test_keyboard_mode_stack_accessor_after_eleven_pushes() {
+        let size = CrosswordsSize::new(10, 10);
+        let window_id = WindowId::from(0);
+        let mut term = Crosswords::new(
+            size,
+            CursorShape::Block,
+            VoidListener {},
+            window_id,
+            0,
+            10_000,
+        );
+
+        for n in 1..=11u8 {
+            Handler::push_keyboard_mode(&mut term, KeyboardModes::from_bits_truncate(n));
+        }
+        assert_eq!(term.keyboard_mode(), KeyboardModes::from_bits_truncate(11));
+        assert_eq!(
+            term.keyboard_mode_stack(),
+            vec![4, 5, 6, 7, 8, 9, 10, 11],
+            "the logical stack evicts the oldest past the capacity"
+        );
+    }
+
+    #[test]
+    fn test_keyboard_mode_over_pop_leaves_no_flags() {
+        let size = CrosswordsSize::new(10, 10);
+        let window_id = WindowId::from(0);
+        let mut term = Crosswords::new(
+            size,
+            CursorShape::Block,
+            VoidListener {},
+            window_id,
+            0,
+            10_000,
+        );
+
+        for n in 1..=7u8 {
+            Handler::push_keyboard_mode(&mut term, KeyboardModes::from_bits_truncate(n));
+        }
+        Handler::pop_keyboard_modes(&mut term, 7);
+        for n in 1..=3u8 {
+            Handler::push_keyboard_mode(
+                &mut term,
+                KeyboardModes::from_bits_truncate(n + 8),
+            );
+        }
+        // Over-pop below the clear-all threshold: nothing may resurface.
+        Handler::pop_keyboard_modes(&mut term, 5);
+        assert_eq!(term.keyboard_mode(), KeyboardModes::NO_MODE);
+        assert!(term.keyboard_mode_stack().is_empty());
+    }
+
+    #[test]
+    fn test_keyboard_mode_stack_usable_after_over_pop() {
+        let size = CrosswordsSize::new(10, 10);
+        let window_id = WindowId::from(0);
+        let mut term = Crosswords::new(
+            size,
+            CursorShape::Block,
+            VoidListener {},
+            window_id,
+            0,
+            10_000,
+        );
+
+        for n in 1..=3u8 {
+            Handler::push_keyboard_mode(&mut term, KeyboardModes::from_bits_truncate(n));
+        }
+        Handler::pop_keyboard_modes(&mut term, 5);
+        Handler::push_keyboard_mode(&mut term, KeyboardModes::from_bits_truncate(10));
+        assert_eq!(term.keyboard_mode(), KeyboardModes::from_bits_truncate(10));
+        assert_eq!(term.keyboard_mode_stack(), vec![10]);
+        Handler::pop_keyboard_modes(&mut term, 1);
+        assert_eq!(term.keyboard_mode(), KeyboardModes::NO_MODE);
+        assert!(term.keyboard_mode_stack().is_empty());
     }
 
     #[test]
