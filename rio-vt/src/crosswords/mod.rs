@@ -5515,10 +5515,8 @@ impl<U: EventListener> Handler for Crosswords<U> {
     #[inline]
     fn clipboard_read(&mut self, read: crate::event::ClipboardRead) {
         self.ui_query_sent();
-        self.event_proxy.send_event(
-            RioEvent::ClipboardRead(self.route_id, read),
-            self.window_id,
-        );
+        self.event_proxy
+            .send_event(RioEvent::ClipboardRead(self.route_id, read), self.window_id);
     }
 
     #[inline]
@@ -7178,7 +7176,10 @@ mod tests {
         assert_eq!(cw.inactive_grid().columns(), cw.grid.columns());
         parser.advance(&mut cw, b"\x1b[2;4r\x1b(0\x1b[>1u\x1b[>4u");
         assert_eq!(cw.scroll_region(), Line(1)..Line(4));
-        assert_eq!(cw.active_charset(), crate::crosswords::pos::CharsetIndex::G0);
+        assert_eq!(
+            cw.active_charset(),
+            crate::crosswords::pos::CharsetIndex::G0
+        );
         assert_eq!(cw.keyboard_mode_stack(), [1, 4]);
     }
 
@@ -7620,7 +7621,8 @@ mod tests {
         let (mut cw, events) = make_crosswords_with_events(4);
         let mut parser = crate::performer::handler::Processor::default();
 
-        let argv = "dmliZQ==,LS1yZXN1bWU=,OTc5MGEwOGItMGU0Yi0xOTk3LTY1NzgtOTRlMjU0NzY3ZDYw";
+        let argv =
+            "dmliZQ==,LS1yZXN1bWU=,OTc5MGEwOGItMGU0Yi0xOTk3LTY1NzgtOTRlMjU0NzY3ZDYw";
         parser.advance(
             &mut cw,
             format!(
